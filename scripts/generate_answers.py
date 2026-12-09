@@ -2,6 +2,9 @@
 
 Usage:  uv run python scripts/generate_answers.py --system rag   --out reports/rag_answers.jsonl
         uv run python scripts/generate_answers.py --system agent --out reports/agent_answers.jsonl
+        # agent whose grade step uses native function calling instead of a JSON reply:
+        uv run python scripts/generate_answers.py --system agent --tool-calling native \
+            --out reports/agent_native_answers_v3.jsonl
 """
 
 import argparse
@@ -24,6 +27,12 @@ def main() -> None:
     parser.add_argument("--k", type=int, default=8, help="passages for plain RAG")
     parser.add_argument("--max-rounds", type=int, default=3, help="agent search rounds")
     parser.add_argument("--no-live", action="store_true", help="agent without live PubMed")
+    parser.add_argument(
+        "--tool-calling",
+        choices=["json", "native"],
+        default="json",
+        help="agent grade step: JSON reply with a 'tool' field, or native function calling",
+    )
     parser.add_argument("--index", default="data/indexes/dense_bge-small_abstract")
     parser.add_argument("--out", default="reports/answers_v1.jsonl")
     parser.add_argument("--sleep", type=float, default=5.0, help="pause between questions")
@@ -49,7 +58,13 @@ def main() -> None:
         if not args.no_live:
             client = PubMedClient(os.environ["NCBI_API_KEY"], os.environ["NCBI_EMAIL"])
             live = PubMedLiveRetriever(client)
-        agent = build_agent(retriever, llm, live_retriever=live, max_rounds=args.max_rounds)
+        agent = build_agent(
+            retriever,
+            llm,
+            live_retriever=live,
+            max_rounds=args.max_rounds,
+            tool_calling=args.tool_calling,
+        )
 
     questions = []
     for path in args.questions:
@@ -82,6 +97,7 @@ def main() -> None:
                 "provider": args.provider,
                 "model": llm.model,
                 "reasoning_effort": args.reasoning_effort,
+                "tool_calling": args.tool_calling if args.system == "agent" else None,
                 "date": date.today().isoformat(),
             }
             try:

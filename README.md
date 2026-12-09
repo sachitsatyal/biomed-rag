@@ -56,6 +56,10 @@ controls (balanced accuracy 0.993).
 - It answered every answerable question (RAG gave up on 3) while still declining all 6 traps,
   at about 4x the cost and latency.
 - Every citation is checked in code: a cited PMID must be in the retrieved evidence.
+- Tool choice in the grade step can use **native function calling** (`search_corpus` /
+  `search_pubmed` passed as `tools=`, routed on `tool_calls`) or the original JSON reply.
+  The results above are the JSON mode; compare both with `--tool-calling json|native`
+  (see "Benchmark tool-calling modes" below).
 
 **Caveats:** small question sets; relevance labels were made by an LLM (human spot-check
 pending, see `golden/README.md`); 30 agent citations (mostly live PubMed) are not yet labeled;
@@ -70,6 +74,7 @@ judge and answerer come from the same model family; significance testing pending
 - [x] Reranking (general vs. biomedical cross-encoder)
 - [x] Cited answer generation with abstention
 - [x] LangGraph agent with tools + agent evaluation
+- [x] Native function calling (grade step) + MCP server
 - [x] FastAPI service + web UI + Docker
 - [ ] Conflict-aware answering (research track)
 - [x] Cloud deployment (Hugging Face Spaces)
@@ -113,6 +118,63 @@ Deploy to a Hugging Face Space (needs a write token; set `GEMINI_API_KEY`, `NCBI
 ```bash
 uv run python scripts/deploy_hf_space.py --space <user>/biomed-rag
 ```
+
+Use native function calling in the API's agent mode with `AGENT_TOOL_CALLING=native` in `.env`
+(default `json`).
+
+## Use it from Claude Desktop / Claude Code via MCP
+
+`biomed-rag-mcp` is an [MCP](https://modelcontextprotocol.io) server (official `mcp` Python SDK,
+stdio transport) with three tools:
+
+| Tool | What it does |
+| --- | --- |
+| `search_corpus(query, k=5)` | Search the local Alzheimer's corpus (dense FAISS index) |
+| `search_pubmed(query, k=5)` | Search live PubMed (needs `NCBI_API_KEY`) |
+| `answer_question(question)` | Cited answer; every PMID is checked against the retrieved papers and unverified citations are removed |
+
+It needs the same local setup as the web app (the dense index and a `.env` with your keys); the
+model and index load on the first tool call. Test it with `uv run biomed-rag-mcp` (it waits
+silently for an MCP client; stop with Ctrl+C).
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport stdio biomed-rag -- uv --directory /path/to/biomed-rag run biomed-rag-mcp
+```
+
+**Claude Desktop:** add this to `claude_desktop_config.json` (Settings → Developer → Edit Config;
+on Windows it is in `%APPDATA%\Claude\`, on macOS in `~/Library/Application Support/Claude/`),
+then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "biomed-rag": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/biomed-rag", "run", "biomed-rag-mcp"]
+    }
+  }
+}
+```
+
+On Windows use a path like `"C:\\Users\\you\\projects\\biomed-rag"`. If Claude cannot find `uv`,
+put its full path in `"command"` (`where uv` on Windows, `which uv` on macOS/Linux).
+
+## Benchmark tool-calling modes
+
+```bash
+uv run python scripts/generate_answers.py --system agent --tool-calling native \
+    --out reports/agent_native_answers_v3.jsonl
+uv run python scripts/compare_systems.py \
+    --run agent_json=reports/agent_answers_v2.jsonl:reports/agent_eval_v2.json \
+    --run agent_native=reports/agent_native_answers_v3.jsonl \
+    --out reports/system_comparison_v3.csv
+```
+
+`compare_systems.py` reports false abstentions, traps declined and invalid citations straight
+from the answer files; add `:reports/<eval>.json` after a `scripts/judge_answers.py` run for the
+judged metrics.
 
 ## License
 

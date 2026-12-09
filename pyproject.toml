@@ -12,6 +12,7 @@ dependencies = [
     "faiss-cpu>=1.15.1",
     "fastapi>=0.165.0",
     "langgraph>=1.2.23",
+    "mcp>=2.3,<3",
     "numpy>=2.4.6",
     "openai>=3.55.1",
     "pandas>=3.0.6",
@@ -25,6 +26,9 @@ dependencies = [
     "uvicorn>=0.54.0",
 ]
 
+[project.scripts]
+biomed-rag-mcp = "biomed_rag.mcp_server:main"
+
 [build-system]
 requires = ["uv_build>=0.12.19,<0.13.0"]
 build-backend = "uv_build"
@@ -32,6 +36,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
+    "mypy>=2.3",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
@@ -45,9 +50,32 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
+[tool.mypy]
+strict = true
+files = ["src"]
+
+# Libraries without type information (no py.typed, no stubs installed).
+[[tool.mypy.overrides]]
+module = [
+    "anthropic",
+    "faiss",
+    "faiss.*",
+    "pandas",
+    "pyarrow",
+    "pyarrow.*",
+    "rank_bm25",
+    "requests",
+    "sentence_transformers",
+    "sentence_transformers.*",
+]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --cov=biomed_rag"
+
+[tool.coverage.report]
+exclude_also = ["if __name__ == .__main__.:"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu" }]

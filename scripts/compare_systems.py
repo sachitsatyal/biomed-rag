@@ -12,6 +12,12 @@ from pathlib import Path
 import pandas as pd
 
 
+def tool_mode(record: dict) -> str:
+    if record.get("system") == "rag":
+        return "n/a"
+    return str(record.get("tool_calling") or "json")
+
+
 def answer_stats(path: Path) -> dict:
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
     ok = [r for r in records if "error" not in r]
@@ -26,12 +32,17 @@ def answer_stats(path: Path) -> dict:
         "answered OK / total": f"{len(ok)} / {len(records)}",
         "abstained on answerable (lower is better)": mean(r["abstained"] for r in answerable),
         "abstained on unanswerable (higher is better)": mean(r["abstained"] for r in unanswerable),
+        "traps declined": f"{sum(r['abstained'] for r in unanswerable)} / {len(unanswerable)}",
+        "invalid citations (from answers)": sum(len(r["invalid_citations"]) for r in ok),
+        "uncited claims (from answers)": sum(r.get("uncited_claims", 0) for r in ok),
         "claims per answer": mean(len(r["claims"]) for r in answerable),
         "passages used as evidence": mean(len(r["evidence"]) for r in ok),
         "search rounds": mean(r.get("rounds", 1) for r in ok),
         "used live PubMed": mean("pubmed" in r.get("tools", []) for r in ok),
         "tokens per question": mean(r.get("tokens", 0) for r in ok),
         "seconds per question": mean(r["seconds"] for r in ok),
+        # old agent runs predate the flag and used the JSON reply
+        "tool calling": ",".join(sorted({tool_mode(r) for r in ok})),
     }
 
 

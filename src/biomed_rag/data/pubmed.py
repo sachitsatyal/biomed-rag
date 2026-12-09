@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from typing import Any
 
 import requests
 
@@ -35,7 +36,7 @@ class PubMedClient:
         self.base_params = {"api_key": api_key, "email": email, "tool": "biomed-rag"}
         self.delay = delay
 
-    def _get(self, endpoint: str, params: dict, retries: int = 3) -> requests.Response:
+    def _get(self, endpoint: str, params: dict[str, Any], retries: int = 3) -> requests.Response:
         for attempt in range(retries):
             resp = requests.get(
                 f"{EUTILS}/{endpoint}", params={**self.base_params, **params}, timeout=30
@@ -57,7 +58,7 @@ class PubMedClient:
             "retmode": "json",
         }
         data = self._get("esearch.fcgi", params).json()
-        return data["esearchresult"]["idlist"]
+        return [str(pmid) for pmid in data["esearchresult"]["idlist"]]
 
     def fetch(self, pmids: list[str], batch_size: int = 200) -> list[Article]:
         """Download full records in batches and parse them into Articles."""
