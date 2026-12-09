@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
-from dataclasses import dataclass
-from typing import Any, Protocol
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol, TypeVar
+
+T = TypeVar("T")
 
 
 @dataclass
@@ -22,8 +26,45 @@ class LLM(Protocol):
     def complete(self, system: str, user: str) -> LLMReply: ...
 
 
+@dataclass
+class ToolCall:
+    """One function call requested by the model: which tool, with which arguments."""
+
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass
+class ToolReply:
+    """A reply that may contain native tool calls instead of (or as well as) text."""
+
+    text: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class ToolCallingLLM(LLM, Protocol):
+    """An LLM that also supports native function calling (`tools=` / `tool_calls`)."""
+
+    def complete_with_tools(
+        self, system: str, user: str, tools: list[dict[str, Any]], tool_choice: str = "auto"
+    ) -> ToolReply: ...
+
+
+def parse_arguments(raw: Any) -> dict[str, Any]:
+    """Tool-call arguments arrive as a JSON string; anything unreadable becomes {}."""
+    if isinstance(raw, dict):
+        return raw
+    try:
+        value = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 # Many providers speak the same "OpenAI-compatible" API; only the address and key differ.
-PROVIDERS = {
+PROVIDERS: dict[str, dict[str, str | None]] = {
     "gemini": {
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "key_env": "GEMINI_API_KEY",
@@ -58,26 +99,51 @@ class OpenAICompatibleLLM:
         self.model = model
         self.reasoning_effort = reasoning_effort
 
-    def complete(self, system: str, user: str) -> LLMReply:
+    def _create(self, system: str, user: str, **kwargs: Any) -> Any:
         extra = {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}
-        response = self.client.chat.completions.create(
+        return self.client.chat.completions.create(
             model=self.model,
             messages=[
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
             **extra,
+            **kwargs,
         )
-        usage = response.usage
-        return LLMReply(
-            response.choices[0].message.content or "",
-            getattr(usage, "prompt_tokens", 0) or 0,
-            getattr(usage, "completion_tokens", 0) or 0,
-        )
+
+    def complete(self, system: str, user: str) -> LLMReply:
+        response = self._create(system, user)
+        input_tokens, output_tokens = _usage(response)
+        return LLMReply(response.choices[0].message.content or "", input_tokens, output_tokens)
+
+    def complete_with_tools(
+        self, system: str, user: str, tools: list[dict[str, Any]], tool_choice: str = "auto"
+    ) -> ToolReply:
+        """Native function calling: the model answers with `tool_calls` or with plain text."""
+        response = self._create(system, user, tools=tools, tool_choice=tool_choice)
+        message = response.choices[0].message
+        calls = []
+        for call in getattr(message, "tool_calls", None) or []:
+            function = getattr(call, "function", None)
+            if function is not None and getattr(function, "name", None):
+                calls.append(ToolCall(function.name, parse_arguments(function.arguments)))
+        input_tokens, output_tokens = _usage(response)
+        return ToolReply(message.content or "", calls, input_tokens, output_tokens)
+
+
+def _usage(response: Any) -> tuple[int, int]:
+    usage = response.usage
+    return (
+        getattr(usage, "prompt_tokens", 0) or 0,
+        getattr(usage, "completion_tokens", 0) or 0,
+    )
 
 
 class AnthropicLLM:
-    """Claude via the Anthropic API. Reads ANTHROPIC_API_KEY from the environment."""
+    """Claude via the Anthropic API. Reads ANTHROPIC_API_KEY from the environment.
+
+    Text-only here: native function calling is implemented for OpenAI-compatible APIs.
+    """
 
     def __init__(self, model: str = "claude-sonnet-5-5", max_tokens: int = 4000) -> None:
         from anthropic import Anthropic
@@ -110,7 +176,10 @@ def make_llm(provider: str, model: str | None = None, reasoning_effort: str | No
     if not api_key:
         raise ValueError(f"set {key_env} in your .env file")
     return OpenAICompatibleLLM(
-        model or preset["model"], preset["base_url"], api_key, reasoning_effort=reasoning_effort
+        model or str(preset["model"]),
+        str(preset["base_url"]),
+        api_key,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -130,7 +199,7 @@ class RetryingLLM:
         llm: LLM,
         max_attempts: int = 4,
         base_delay: float = 10.0,
-        sleep: Any = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         import time
 
@@ -142,17 +211,28 @@ class RetryingLLM:
 
     @property
     def model(self) -> str:
-        return getattr(self.llm, "model", "")
+        return str(getattr(self.llm, "model", ""))
 
-    def complete(self, system: str, user: str) -> LLMReply:
+    def _with_retries(self, call: Callable[[], T]) -> T:
         import random
 
         for attempt in range(1, self.max_attempts + 1):
             try:
-                return self.llm.complete(system, user)
+                return call()
             except Exception as error:
                 if type(error).__name__ not in RETRYABLE_ERRORS or attempt == self.max_attempts:
                     raise
                 self.retries += 1
                 self.sleep(self.base_delay * 2 ** (attempt - 1) * (1 + 0.25 * random.random()))
         raise RuntimeError("unreachable")
+
+    def complete(self, system: str, user: str) -> LLMReply:
+        return self._with_retries(lambda: self.llm.complete(system, user))
+
+    def complete_with_tools(
+        self, system: str, user: str, tools: list[dict[str, Any]], tool_choice: str = "auto"
+    ) -> ToolReply:
+        inner: Callable[..., ToolReply] | None = getattr(self.llm, "complete_with_tools", None)
+        if inner is None:
+            raise TypeError(f"{type(self.llm).__name__} does not support native function calling")
+        return self._with_retries(lambda: inner(system, user, tools, tool_choice))

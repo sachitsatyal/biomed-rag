@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastapi import Request
@@ -24,7 +25,13 @@ class Blocked:
 
 
 class RateLimiter:
-    def __init__(self, per_minute: int, per_day: int, global_per_day: int, clock=time.time):
+    def __init__(
+        self,
+        per_minute: int,
+        per_day: int,
+        global_per_day: int,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self.per_minute = per_minute
         self.per_day = per_day
         self.global_per_day = global_per_day
@@ -66,5 +73,5 @@ def client_id(request: Request) -> str:
     """Visitor's IP. Behind a proxy (like Hugging Face) the real IP is in X-Forwarded-For."""
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+        return str(forwarded).split(",")[0].strip()
+    return str(request.client.host) if request.client else "unknown"

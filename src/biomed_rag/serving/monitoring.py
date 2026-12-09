@@ -12,7 +12,9 @@ import logging
 import statistics
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from typing import Any
 
 logger = logging.getLogger("biomed_rag.requests")
 
@@ -43,7 +45,7 @@ def percentile(values: list[float], q: float) -> float:
 class Monitor:
     """Keeps the last `window` requests in memory (resets when the app restarts)."""
 
-    def __init__(self, window: int = 500, clock=time.time):
+    def __init__(self, window: int = 500, clock: Callable[[], float] = time.time) -> None:
         self.records: deque[RequestRecord] = deque(maxlen=window)
         self.total = 0
         self.rate_limited = 0  # requests refused with 429 (never reach the LLM)
@@ -55,7 +57,7 @@ class Monitor:
         self.total += 1
         logger.info(json.dumps({"event": "ask", **asdict(record)}))
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, Any]:
         records = list(self.records)
         ok = [r for r in records if r.error is None]
         latencies = [r.seconds for r in ok]

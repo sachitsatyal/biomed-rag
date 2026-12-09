@@ -42,7 +42,7 @@ class AskResponse(BaseModel):
     invalid_citations: list[str]
     tokens: int
     seconds: float
-    trace: list[dict] = []
+    trace: list[dict[str, Any]] = []
 
 
 @dataclass
@@ -117,8 +117,14 @@ def load_components() -> Components:
     ):
         client = PubMedClient(os.environ["NCBI_API_KEY"], os.environ.get("NCBI_EMAIL", ""))
         live = PubMedLiveRetriever(client)
+    tool_calling = os.environ.get("AGENT_TOOL_CALLING", "json")  # "json" or "native"
     return Components(
         generator=AnswerGenerator(retriever, llm),
-        agent=build_agent(retriever, llm, live_retriever=live),
+        agent=build_agent(
+            retriever,
+            llm,
+            live_retriever=live,
+            tool_calling="native" if tool_calling == "native" else "json",
+        ),
         model=llm.model,
     )

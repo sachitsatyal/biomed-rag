@@ -5,26 +5,37 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from biomed_rag.serving.monitoring import Monitor, RequestRecord, question_hash, setup_logging
 from biomed_rag.serving.rate_limit import RateLimiter, client_id
-from biomed_rag.serving.service import AskRequest, AskResponse, answer_question, load_components
+from biomed_rag.serving.service import (
+    AskRequest,
+    AskResponse,
+    Components,
+    answer_question,
+    load_components,
+)
 
 logger = logging.getLogger("biomed_rag.api")
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"
 
 
-def create_app(load=load_components, limiter: RateLimiter | None = None) -> FastAPI:
+def create_app(
+    load: Callable[[], Components] = load_components, limiter: RateLimiter | None = None
+) -> FastAPI:
     """Build the app. `load` builds the pipeline; tests pass fakes and small limits."""
     setup_logging()
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI):
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.components = load()  # slow work happens once, at startup
         yield
 
@@ -43,13 +54,14 @@ def create_app(load=load_components, limiter: RateLimiter | None = None) -> Fast
         return FileResponse(INDEX_HTML)  # the web page; it calls /ask from the browser
 
     @app.get("/health")
-    def health() -> dict:
-        return {"status": "ok", "model": app.state.components.model}
+    def health() -> dict[str, str]:
+        return {"status": "ok", "model": str(app.state.components.model)}
 
     @app.get("/stats")
-    def stats() -> dict:
+    def stats() -> dict[str, Any]:
         """Rolling usage stats since the last restart (latency, errors, abstentions)."""
-        return app.state.monitor.stats()
+        monitor: Monitor = app.state.monitor
+        return monitor.stats()
 
     @app.post("/ask", response_model=AskResponse)
     def ask(request: AskRequest, http_request: Request) -> AskResponse:
@@ -63,25 +75,23 @@ def create_app(load=load_components, limiter: RateLimiter | None = None) -> Fast
                 headers={"Retry-After": str(retry)},
             )
         start = time.perf_counter()
-        base = {
-            "mode": request.mode,
-            "question_chars": len(request.question),
-            "question_hash": question_hash(request.question),
-        }
+        record = partial(
+            RequestRecord,
+            mode=request.mode,
+            question_chars=len(request.question),
+            question_hash=question_hash(request.question),
+        )
         try:
             response = answer_question(app.state.components, request)
         except Exception as error:
             logger.exception("answering failed")
             seconds = round(time.perf_counter() - start, 2)
-            app.state.monitor.record(
-                RequestRecord(**base, seconds=seconds, error=type(error).__name__)
-            )
+            app.state.monitor.record(record(seconds=seconds, error=type(error).__name__))
             raise HTTPException(
                 status_code=503, detail=f"answering failed: {type(error).__name__}"
             ) from error
         app.state.monitor.record(
-            RequestRecord(
-                **base,
+            record(
                 seconds=response.seconds,
                 tokens=response.tokens,
                 abstained=response.abstained,

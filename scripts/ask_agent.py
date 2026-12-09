@@ -16,6 +16,7 @@ def main() -> None:
     parser.add_argument("--reasoning-effort", default="low")
     parser.add_argument("--max-rounds", type=int, default=3)
     parser.add_argument("--no-live", action="store_true", help="disable the live PubMed tool")
+    parser.add_argument("--tool-calling", choices=["json", "native"], default="json")
     parser.add_argument("--index", default="data/indexes/dense_bge-small_abstract")
     args = parser.parse_args()
 
@@ -35,7 +36,11 @@ def main() -> None:
         client = PubMedClient(os.environ["NCBI_API_KEY"], os.environ["NCBI_EMAIL"])
         live = PubMedLiveRetriever(client)
     agent = build_agent(
-        DenseRetriever.load(args.index), llm, live_retriever=live, max_rounds=args.max_rounds
+        DenseRetriever.load(args.index),
+        llm,
+        live_retriever=live,
+        max_rounds=args.max_rounds,
+        tool_calling=args.tool_calling,
     )
 
     start = time.perf_counter()

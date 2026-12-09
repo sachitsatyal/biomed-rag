@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -46,7 +46,7 @@ def cited_relevance(cited: list[str], relevant: set[str], judged: set[str]) -> t
     return sum(pmid in relevant for pmid in labeled) / len(labeled), unlabeled
 
 
-def make_negative_controls(answers: list[dict], seed: int = 0) -> list[dict]:
+def make_negative_controls(answers: list[dict[str, Any]], seed: int = 0) -> list[dict[str, Any]]:
     """Pair every claim with a passage from a DIFFERENT question: a claim it cannot support.
 
     A trustworthy judge should call almost all of these "unsupported".
