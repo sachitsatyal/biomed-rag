@@ -1,0 +1,14 @@
+,json,native
+answered OK / total,30 / 30,30 / 30
+abstained on answerable (lower is better),0.0,0.0
+abstained on unanswerable (higher is better),0.8333333333333334,1.0
+traps declined,5 / 6,6 / 6
+invalid citations (from answers),0,0
+uncited claims (from answers),0,0
+claims per answer,3.625,3.625
+passages used as evidence,11.566666666666666,10.733333333333333
+search rounds,1.6333333333333333,1.4333333333333333
+used live PubMed,0.36666666666666664,0.23333333333333334
+tokens per question,7693.166666666667,6181.166666666667
+seconds per question,26.187000000000005,19.866
+tool calling,json,native
